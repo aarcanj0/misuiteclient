@@ -22,10 +22,10 @@
     <ROW Property="CTRLS" Value="2"/>
     <ROW Property="MSIFASTINSTALL" MultiBuildValue="DefaultBuild:1"/>
     <ROW Property="Manufacturer" Value="aarcanj0"/>
-    <ROW Property="ProductCode" Value="1046:{E2302EF3-FB57-4667-856C-13AA5FD8F5C3} " Type="16"/>
+    <ROW Property="ProductCode" Value="1046:{B36766FE-8507-477A-B33E-476EC3C0E519} " Type="16"/>
     <ROW Property="ProductLanguage" Value="1046"/>
     <ROW Property="ProductName" Value="Mi Suite"/>
-    <ROW Property="ProductVersion" Value="1.4" Options="32"/>
+    <ROW Property="ProductVersion" Value="1.5" Options="32"/>
     <ROW Property="RUNAPPLICATION" Value="1" Type="4"/>
     <ROW Property="SecureCustomProperties" Value="OLDPRODUCTS;AI_NEWERPRODUCTFOUND;AI_SETUPEXEPATH;SETUPEXEDIR"/>
     <ROW Property="UpgradeCode" Value="{30692AFC-5019-4B17-BBBA-07025E965C89}"/>
