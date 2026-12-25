@@ -76,8 +76,8 @@
       backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
       pointer-events:auto!important;position:relative;z-index:1}
     #${OVERLAY_ID} .ms-btn{pointer-events:auto!important;appearance:none;position:relative;
-      background-color:rgba(36,36,44,.52)!important;background-image:none!important;color:#ffffff!important;
-      backdrop-filter:blur(20px) saturate(180%)!important;-webkit-backdrop-filter:blur(20px) saturate(180%)!important;
+      background-color:rgba(36,36,44,.86)!important;background-image:none!important;color:#ffffff!important;
+      backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
       border:1px solid rgba(255,255,255,.17)!important;
       width:36px!important;height:34px!important;margin:0!important;display:inline-flex!important;
       align-items:center!important;justify-content:center!important;
@@ -86,15 +86,15 @@
       opacity:1;transition:transform .5s ${SPRING_BUBBLE},filter .25s ease,box-shadow .3s ease}
     #${OVERLAY_ID} .ms-btn svg{width:17px!important;height:17px!important;pointer-events:none;
       stroke:#ffffff!important;fill:none!important;color:#ffffff!important;transition:transform .5s ${SPRING_BUBBLE}}
-    #${OVERLAY_ID} .ms-btn:hover{background-color:rgba(36,36,44,.52)!important;color:#ffffff!important;
+    #${OVERLAY_ID} .ms-btn:hover{background-color:rgba(36,36,44,.86)!important;color:#ffffff!important;
       filter:brightness(1.12);transform:scale(1.05);
       box-shadow:0 8px 20px -8px rgba(0,0,0,.26),0 0 0 3px rgba(255,255,255,.05),inset 0 1px 0 rgba(255,255,255,.22)!important}
     #${OVERLAY_ID} .ms-btn:hover svg{transform:scale(1.02)}
-    #${OVERLAY_ID} .ms-btn:active{background-color:rgba(36,36,44,.52)!important;color:#ffffff!important;
+    #${OVERLAY_ID} .ms-btn:active{background-color:rgba(36,36,44,.86)!important;color:#ffffff!important;
       filter:brightness(.98);transform:scale(.94);transition-duration:.09s,.09s,.1s}
     #${OVERLAY_ID} .ms-btn:active svg{transform:scale(.98)}
     #${OVERLAY_ID} .ms-btn.ms-close:hover,#${OVERLAY_ID} .ms-btn.ms-close:active{
-      background-color:rgba(36,36,44,.52)!important;color:#ffffff!important}
+      background-color:rgba(36,36,44,.86)!important;color:#ffffff!important}
     #${OVERLAY_ID} .ms-btn.ms-close:hover{filter:brightness(1.12);transform:scale(1.05)}
     #${OVERLAY_ID} .ms-btn.ms-close:active{filter:brightness(.98);transform:scale(.94)}
     /* Update dot on the settings gear */
@@ -277,6 +277,39 @@
     }, 350);
   }
 
+  let toneScheduled = false;
+  let lastToneAt = 0;
+  function scheduleToneSample(minIntervalMs) {
+    if (toneScheduled) return;
+    toneScheduled = true;
+    const interval = minIntervalMs || 0;
+    const run = () => {
+      toneScheduled = false;
+      lastToneAt = Date.now();
+      sampleTone();
+    };
+    const wait = Math.max(0, interval - (Date.now() - lastToneAt));
+    if (wait === 0) requestAnimationFrame(run);
+    else setTimeout(() => requestAnimationFrame(run), wait);
+  }
+
+  // Bounded catch-up passes after navigation/SPA re-render instead of an
+  // everlasting interval scanning the DOM while the user is idle.
+  const routeRefreshTimers = [];
+  function scheduleRouteRefresh() {
+    for (const t of routeRefreshTimers) clearTimeout(t);
+    routeRefreshTimers.length = 0;
+    scheduleTagAlive();
+    scheduleToneSample(0);
+    for (const delay of [900, 2000]) {
+      routeRefreshTimers.push(setTimeout(() => {
+        if (document.hidden) return;
+        tagAliveButtons();
+        sampleTone();
+      }, delay));
+    }
+  }
+
   function tagAliveButtons() {
     if (document.hidden || !document.body) return;
     const candidates = document.querySelectorAll(
@@ -369,8 +402,8 @@
     for (const b of btns) {
       const bp = {
         "appearance": "none", "-webkit-appearance": "none", "position": "relative",
-        "background-color": "rgba(36, 36, 44, 0.52)", "background-image": "none",
-        "backdrop-filter": "blur(20px) saturate(180%)", "-webkit-backdrop-filter": "blur(20px) saturate(180%)",
+        "background-color": "rgba(36, 36, 44, 0.86)", "background-image": "none",
+        "backdrop-filter": "none", "-webkit-backdrop-filter": "none",
         "border": "1px solid rgba(255, 255, 255, 0.17)", "border-radius": "12px",
         "box-shadow": "0 6px 20px -8px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18)",
         "color": "#ffffff", "width": "36px", "height": "34px", "margin": "0",
@@ -665,7 +698,7 @@
       if (location.href === lastSpaHref) return;
       lastSpaHref = location.href;
       pulseProgress(900);
-      scheduleTagAlive();
+      scheduleRouteRefresh();
     };
     for (const key of ["pushState", "replaceState"]) {
       const orig = history[key];
@@ -704,9 +737,10 @@
   /* ---------- Auto-login on the Mi Cloud landing page ---------- */
   let autoLoginUntil = 0;
   let autoLoginDone = false;
-  let autoLoginSeenAt = 0;
-  let autoLoginSeenEl = null;
+  let autoLoginTimer = null;
+  let autoLoginObserver = null;
   const AUTO_LOGIN_KEY = "misuite-autologin-at";
+  const AUTO_LOGIN_SELECTOR = "button.miui-btn.miui-btn-primary.miui-darkmode-support.login-btn-hdPJi";
   function autoLoginRecent() {
     try {
       const at = Number(sessionStorage.getItem(AUTO_LOGIN_KEY) || 0);
@@ -716,49 +750,77 @@
   function markAutoLogin() {
     try { sessionStorage.setItem(AUTO_LOGIN_KEY, String(Date.now())); } catch (e) { /* noop */ }
   }
+  function stopAutoLoginWatch() {
+    if (autoLoginTimer) {
+      clearInterval(autoLoginTimer);
+      autoLoginTimer = null;
+    }
+    if (autoLoginObserver) {
+      try { autoLoginObserver.disconnect(); } catch (e) { /* noop */ }
+      autoLoginObserver = null;
+    }
+  }
+  function findAutoLoginButton() {
+    const btn = document.querySelector(AUTO_LOGIN_SELECTOR);
+    if (!btn || btn.disabled) return null;
+    const span = btn.querySelector("span");
+    const label = ((span ? span.textContent : btn.textContent) || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    if (!label.includes("faca o login com a conta xiaomi")) return null;
+    const r = btn.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    return btn;
+  }
   function tryAutoLogin() {
+    if (autoLoginDone || autoLoginRecent()) {
+      stopAutoLoginWatch();
+      return true;
+    }
+    const host = location.hostname;
+    if (host !== "us.i.mi.com" && host !== "i.mi.com") return true;
+    if ((location.pathname !== "/" && location.pathname !== "") || location.hash) return true;
+    const btn = findAutoLoginButton();
+    if (!btn) return false;
+    autoLoginDone = true;
+    autoLoginUntil = Date.now() + 3000;
+    markAutoLogin();
+    stopAutoLoginWatch();
+    btn.click();
+    return true;
+  }
+  function startAutoLoginWatch() {
     if (autoLoginDone || autoLoginRecent()) return;
     const host = location.hostname;
     if (host !== "us.i.mi.com" && host !== "i.mi.com") return;
-    if (location.pathname !== "/" && location.pathname !== "") return;
-    if (location.hash) return;
-    const candidates = document.querySelectorAll("button, a");
-    const matches = [];
-    for (const el of candidates) {
-      if (el.closest && el.closest("#" + OVERLAY_ID)) continue;
-      const text = (el.textContent || "").trim();
-      if (!/login|log\s*in|sign\s*in|entrar/i.test(text)) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width < 80 || r.height < 20) continue;
-      matches.push(el);
-    }
-    if (!matches.length) {
-      autoLoginSeenAt = 0;
-      autoLoginSeenEl = null;
-      return;
-    }
-    if (matches[0] !== autoLoginSeenEl) {
-      autoLoginSeenEl = matches[0];
-      autoLoginSeenAt = Date.now();
-      return;
-    }
-    if (Date.now() - autoLoginSeenAt < 4000) return;
-    for (const el of matches) {
-      autoLoginDone = true;
-      autoLoginUntil = Date.now() + 3000;
-      markAutoLogin();
-      if (el.tagName === "A" && el.href) {
-        location.href = el.href;
-      } else {
-        el.click();
+    if ((location.pathname !== "/" && location.pathname !== "") || location.hash) return;
+    if (tryAutoLogin()) return;
+    const deadline = Date.now() + 15000;
+    const check = () => {
+      if (autoLoginDone || Date.now() > deadline) {
+        stopAutoLoginWatch();
+        return;
       }
-      return;
-    }
+      if (!document.hidden) {
+        tryAutoLogin();
+      }
+    };
+    autoLoginTimer = setInterval(check, 250);
+    try {
+      autoLoginObserver = new MutationObserver(check);
+      autoLoginObserver.observe(document.documentElement || document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["class", "disabled", "style"],
+      });
+    } catch (e) { /* noop */ }
   }
-  const autoLoginTimer = setInterval(() => {
-    if (!document.hidden) tryAutoLogin();
-  }, 400);
-  setTimeout(() => clearInterval(autoLoginTimer), 60000);
+  if (document.readyState === "complete") startAutoLoginWatch();
+  else window.addEventListener("load", startAutoLoginWatch, { once: true });
 
   /* ---------- Route link clicks through the page stack ---------- */
   window.addEventListener("click", (e) => {
@@ -834,7 +896,7 @@
     const root = document.getElementById(OVERLAY_ID);
     if (root) sampleTone();
     renderUpdateUi();
-    scheduleTagAlive();
+    scheduleRouteRefresh();
   }
 
   if (document.readyState === "loading") {
@@ -843,9 +905,16 @@
     ensure();
   }
 
-  // Reinject if the SPA wipes our root, and restore <style> in a microtask BEFORE
-  // the browser paints whenever React/SPA removes it from <head> or <body>.
+  // Single lightweight observer watching direct children of html/body/head only
+  // (no subtree: true) so heavy React lists never trigger our callbacks.
+  let observedHead = document.head;
   const observer = new MutationObserver(() => {
+    if (document.head && document.head !== observedHead) {
+      try {
+        observedHead = document.head;
+        observer.observe(observedHead, { childList: true, subtree: false });
+      } catch (e) { /* noop */ }
+    }
     if (!document.getElementById(STYLE_ID) || !document.getElementById(ALIVE_STYLE_ID)) {
       ensureStyle();
     }
@@ -856,38 +925,34 @@
     }
   });
   try {
-    // childList-only on body/html subtree is cheap (React DOM insertions are frequent,
-    // callback only touches our nodes by id lookup when needed). To stay cheap on
-    // heavy pages we only watch head + direct children of html/body for removals.
     observer.observe(document.documentElement, { childList: true, subtree: false });
     if (document.body) observer.observe(document.body, { childList: true, subtree: false });
-    const styleGuard = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        for (const n of m.removedNodes) {
-          if (n && n.nodeType === 1 && (n.id === STYLE_ID || n.id === ALIVE_STYLE_ID || n.tagName === "STYLE" || n.tagName === "HEAD")) {
-            ensureStyle();
-            return;
-          }
-          if (n && n.id === OVERLAY_ID) { ensure(); return; }
-        }
-      }
-    });
-    styleGuard.observe(document.documentElement, { childList: true, subtree: true });
+    if (observedHead) observer.observe(observedHead, { childList: true, subtree: false });
   } catch (e) { /* noop */ }
 
   // One-time sync with Rust to restore badge/banner if an update was already downloaded.
   setTimeout(() => { sendAction("syncUpdateBadge"); }, 1200);
 
-  let lastHref = location.href;
-  setInterval(() => {
+  // Event-driven updates only: icon tone adapts on scroll/resize and buttons are
+  // tagged on user scrolling into new content, never on a fixed polling timer.
+  let lastScrollToneAt = 0;
+  let lastScrollTagAt = 0;
+  window.addEventListener("scroll", () => {
     if (document.hidden) return;
-    ensure();
-    tagAliveButtons();
-    if (location.href !== lastHref) {
-      lastHref = location.href;
-      checkOnline();
+    const now = Date.now();
+    if (now - lastScrollToneAt >= 120) {
+      lastScrollToneAt = now;
+      scheduleToneSample(120);
     }
-  }, 2000);
+    if (now - lastScrollTagAt >= 800) {
+      lastScrollTagAt = now;
+      tagAliveButtons();
+    }
+  }, { passive: true });
+  window.addEventListener("resize", () => {
+    if (document.hidden) return;
+    scheduleToneSample(100);
+  }, { passive: true });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) ensure();
   });

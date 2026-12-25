@@ -28,10 +28,11 @@ const MAIN_LABEL: &str = "main";
 const SETTINGS_LABEL: &str = "settings";
 
 /// Maximum number of active redirected (non-home) pages kept alive.
-/// Home (`entries[0]`) stays active permanently and is not counted.
-const MAX_ACTIVE_PAGES: usize = 5;
+/// Home (`entries[0]`) stays in the stack and is not counted, but is
+/// suspended when hidden or when the window is in the tray.
+const MAX_ACTIVE_PAGES: usize = 2;
 /// Unviewed / idle pages are closed after this long to reclaim memory.
-const PAGE_TTL: Duration = Duration::from_secs(5 * 60);
+const PAGE_TTL: Duration = Duration::from_secs(2 * 60);
 /// How often the eviction sweep runs.
 const NAV_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 /// Grace period after `PageLoadEvent::Finished` for `overlay.js` to confirm
@@ -49,6 +50,8 @@ static NEXT_VIEW_ID: AtomicU64 = AtomicU64::new(1);
 /// Tray menu item whose label reflects update availability.
 static UPDATE_MENU_ITEM: std::sync::OnceLock<tauri::menu::MenuItem<tauri::Wry>> =
     std::sync::OnceLock::new();
+/// Guards on-demand settings window creation against concurrent worker threads.
+static SETTINGS_BUILDING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
@@ -59,7 +62,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            autostart: false,
+            autostart: true,
             close_to_tray: true,
         }
     }
@@ -101,9 +104,7 @@ pub struct AppState {
     nav: Mutex<NavState>,
 }
 
-/* ------------------------------------------------------------------ */
-/* Settings persistence (JSON in the app config dir)                   */
-/* ------------------------------------------------------------------ */
+
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
     app.path()
@@ -282,8 +283,8 @@ fn create_page_webview(
                 // `pageReady` (instant swap on Mi Cloud), otherwise swap in
                 // after PAGE_READY_GRACE (handles external sites without IPC).
                 let app_grace = app_for_load.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(PAGE_READY_GRACE);
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(PAGE_READY_GRACE).await;
                     commit_pending(&app_grace, &wv_label);
                 });
             }
@@ -405,6 +406,7 @@ fn show_main(app: &AppHandle) {
             }
         }
     }
+    resume_current_page(app);
 }
 
 #[cfg(target_os = "windows")]
@@ -503,25 +505,165 @@ fn build_settings_window(app: &AppHandle, visible: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Opens settings on demand; the window is not pre-created on boot and is
+/// destroyed when closed. Callers run this on worker threads so WebView2
+/// window creation never blocks the main thread.
 fn show_settings(app: &AppHandle) -> Result<(), String> {
     if app.get_webview_window(SETTINGS_LABEL).is_some() {
         show_window(app, SETTINGS_LABEL);
-        refresh_settings(app);
         return Ok(());
     }
-    build_settings_window(app, true)
+    if SETTINGS_BUILDING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let result = build_settings_window(app, true);
+    SETTINGS_BUILDING.store(false, Ordering::SeqCst);
+    result
 }
 
-/// Reload the (possibly long-hidden) settings page so toggles reflect the
-/// persisted settings instead of stale in-memory state.
-fn refresh_settings(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
-        let _ = window.eval("window.location.reload()");
+/* ------------------------------------------------------------------ */
+/* WebView2 memory & suspend helpers (never touch `nav.pending` here)  */
+/* ------------------------------------------------------------------ */
+
+/// Resumes a suspended page renderer and restores normal memory target.
+/// Uses `with_webview` + `wv.show()` in FIFO order on the event loop, so the
+/// resume always runs before the WebView becomes visible.
+fn resume_page_webview(wv: &Webview) {
+    #[cfg(target_os = "windows")]
+    let _ = wv.with_webview(|pw| unsafe {
+        let controller = pw.controller();
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
+                let _ = wv3.Resume();
+            }
+            if let Ok(wv19) = core.cast::<ICoreWebView2_19>() {
+                let _ = wv19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+            }
+        }
+    });
+}
+
+fn set_low_memory(wv: &Webview, low: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = wv.with_webview(move |pw| unsafe {
+            if let Ok(core) = pw.controller().CoreWebView2() {
+                if let Ok(wv19) = core.cast::<ICoreWebView2_19>() {
+                    let level = if low {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                    } else {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                    };
+                    let _ = wv19.SetMemoryUsageTargetLevel(level);
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (wv, low);
+}
+
+/// Hides a page WebView (`IsVisible = false`, required by `TrySuspend`), sets
+/// MemoryUsageTargetLevel=Low to reclaim caches, then suspends renderer timers.
+fn suspend_page_webview(wv: &Webview) {
+    let _ = wv.hide();
+    #[cfg(target_os = "windows")]
+    let _ = wv.with_webview(|pw| unsafe {
+        let controller = pw.controller();
+        let _ = controller.SetIsVisible(false);
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(wv19) = core.cast::<ICoreWebView2_19>() {
+                let _ = wv19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            }
+            if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
+                let handler =
+                    webview2_com::TrySuspendCompletedHandler::create(Box::new(|_res, _ok| Ok(())));
+                let _ = wv3.TrySuspend(&handler);
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+};
+#[cfg(target_os = "windows")]
+use windows_core::Interface;
+
+fn resume_current_page(app: &AppHandle) {
+    let label = {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let Ok(nav) = state.nav.lock() else {
+            return;
+        };
+        nav.entries
+            .get(nav.current)
+            .filter(|e| e.alive)
+            .or_else(|| nav.entries.first().filter(|e| e.alive))
+            .map(|e| e.label.clone())
+    };
+    if let Some(label) = label {
+        if let Some(wv) = app.get_webview(&label) {
+            resume_page_webview(&wv);
+            let _ = wv.show();
+        }
+    }
+}
+
+/// Suspends hidden pages in `nav.entries` and lowers their memory target.
+/// Never touches `nav.pending` (offscreen preloads) or the visible current page.
+/// With `include_current = false`, the current page only gets `LOW` memory
+/// (used right when hiding to tray so first paint/auto-login aren't disrupted).
+fn suspend_background_tabs(app: &AppHandle, include_current: bool) {
+    let window_visible = main_window(app)
+        .ok()
+        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+        .unwrap_or(false);
+
+    let (to_suspend, to_low_only) = {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let Ok(nav) = state.nav.lock() else {
+            return;
+        };
+        let pending_label = nav.pending.as_ref().map(|p| p.label.as_str());
+        let mut to_suspend = Vec::new();
+        let mut to_low_only = Vec::new();
+        for (i, entry) in nav.entries.iter().enumerate() {
+            if !entry.alive || Some(entry.label.as_str()) == pending_label {
+                continue;
+            }
+            if window_visible && i == nav.current {
+                continue;
+            }
+            if !window_visible && !include_current && i == nav.current {
+                to_low_only.push(entry.label.clone());
+            } else {
+                to_suspend.push(entry.label.clone());
+            }
+        }
+        (to_suspend, to_low_only)
+    };
+
+    for label in to_suspend {
+        if let Some(wv) = app.get_webview(&label) {
+            suspend_page_webview(&wv);
+        }
+    }
+    for label in to_low_only {
+        if let Some(wv) = app.get_webview(&label) {
+            set_low_memory(&wv, true);
+        }
     }
 }
 
 /* ------------------------------------------------------------------ */
-/* Page stack management (offscreen preload + 5-tab limit + 5m TTL)    */
+/* Page stack management (offscreen preload + redirected tab limit/TTL)*/
 /* ------------------------------------------------------------------ */
 
 fn current_webview_url(app: &AppHandle, label: &str) -> Option<String> {
@@ -530,24 +672,20 @@ fn current_webview_url(app: &AppHandle, label: &str) -> Option<String> {
         .map(|u| u.to_string())
 }
 
-/// Evicts unviewed pages by TTL (5 min) and enforces at most MAX_ACTIVE_PAGES
-/// (5) alive redirected (non-home) pages. `extra_pending` accounts for a
-/// pending load about to be spawned (or already in `nav.pending`).
-/// Home (index 0) is never evicted. Returns labels to close outside the lock
-/// and an optional Home label to show if the window stayed hidden past TTL.
-fn enforce_limits_locked(
-    nav: &mut NavState,
-    extra_pending: usize,
-) -> (Vec<String>, Option<String>) {
+/// Evicts unviewed pages by TTL and enforces at most MAX_ACTIVE_PAGES alive
+/// redirected (non-home) pages. `extra_pending` accounts for a pending load
+/// about to be spawned (or already in `nav.pending`).
+/// Home (index 0) is never evicted. Returns labels to close outside the lock.
+fn enforce_limits_locked(nav: &mut NavState, extra_pending: usize) -> Vec<String> {
     let mut to_close = Vec::new();
-    let mut show_home_label = None;
     if nav.entries.is_empty() {
-        return (to_close, show_home_label);
+        return to_close;
     }
     let now = Instant::now();
 
     // If the main window has been hidden/minimized for >= PAGE_TTL, purge
-    // every non-home tab (including the current one) so only Home stays alive.
+    // every non-home tab (including the current one) so only Home stays alive
+    // (suspended while the window remains hidden).
     if let Some(hidden_since) = nav.hidden_since {
         if now.duration_since(hidden_since) >= PAGE_TTL {
             if let Some(pending) = nav.pending.take() {
@@ -560,13 +698,8 @@ fn enforce_limits_locked(
                 entry.alive = false;
                 to_close.push(entry.label.clone());
             }
-            if nav.current != 0 {
-                nav.current = 0;
-                if nav.entries[0].alive {
-                    show_home_label = Some(nav.entries[0].label.clone());
-                }
-            }
-            return (to_close, show_home_label);
+            nav.current = 0;
+            return to_close;
         }
     }
 
@@ -581,7 +714,7 @@ fn enforce_limits_locked(
         }
     }
 
-    // Pending loads count against the 5-redirect limit unless reloading an
+    // Pending loads count against the redirect limit unless reloading an
     // entry that is already dead (not yet counted).
     let existing_pending_count = match nav.pending.as_ref() {
         Some(p) => match p.kind {
@@ -623,7 +756,7 @@ fn enforce_limits_locked(
         to_close.push(nav.entries[idx].label.clone());
     }
 
-    (to_close, show_home_label)
+    to_close
 }
 
 fn run_eviction_sweep(app: &AppHandle) {
@@ -632,7 +765,7 @@ fn run_eviction_sweep(app: &AppHandle) {
         .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
         .unwrap_or(false);
 
-    let (to_close, show_home_label) = {
+    let to_close = {
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
@@ -651,11 +784,10 @@ fn run_eviction_sweep(app: &AppHandle) {
     };
 
     close_labels(app, to_close);
-    if let Some(home_label) = show_home_label {
-        if let Some(wv) = app.get_webview(&home_label) {
-            let _ = wv.show();
-        }
-        set_webview_progress(app, &home_label, false, true);
+    if !window_visible {
+        suspend_background_tabs(app, true);
+    } else {
+        suspend_background_tabs(app, false);
     }
 }
 
@@ -738,7 +870,7 @@ fn commit_pending(app: &AppHandle, expected_label: &str) {
             }
         }
 
-        let (evicted, _) = enforce_limits_locked(&mut nav, 0);
+        let evicted = enforce_limits_locked(&mut nav, 0);
         to_close.extend(evicted);
         (pending, to_close)
     };
@@ -758,11 +890,12 @@ fn commit_pending(app: &AppHandle, expected_label: &str) {
                     let _ = new_wv.set_size(size);
                     let _ = new_wv.set_auto_resize(true);
                 }
+                resume_page_webview(&new_wv);
                 let _ = new_wv.show();
                 let _ = new_wv.set_focus();
                 if let Some(old_wv) = old_wv_opt {
                     if old_wv.label() != new_wv.label() {
-                        let _ = old_wv.hide();
+                        suspend_page_webview(&old_wv);
                     }
                 }
             });
@@ -773,9 +906,9 @@ fn commit_pending(app: &AppHandle, expected_label: &str) {
 
     if !to_close.is_empty() {
         let app_close = app.clone();
-        std::thread::spawn(move || {
+        tauri::async_runtime::spawn(async move {
             // Let the swap finish painting before tearing down discarded views.
-            std::thread::sleep(Duration::from_millis(80));
+            tokio::time::sleep(Duration::from_millis(80)).await;
             close_labels(&app_close, to_close);
         });
     }
@@ -815,7 +948,7 @@ fn start_pending_load(
             }
         }
         let from_label = nav.entries[nav.current].label.clone();
-        let (evicted, _) = enforce_limits_locked(&mut nav, 1);
+        let evicted = enforce_limits_locked(&mut nav, 1);
         to_close.extend(evicted);
         (from_label, to_close)
     };
@@ -853,8 +986,8 @@ fn start_pending_load(
     // Hard safety timeout so a hanging resource never blocks swapping in.
     let app_timeout = app.clone();
     let label_timeout = label;
-    std::thread::spawn(move || {
-        std::thread::sleep(PENDING_LOAD_TIMEOUT);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(PENDING_LOAD_TIMEOUT).await;
         commit_pending(&app_timeout, &label_timeout);
     });
     Ok(())
@@ -949,7 +1082,7 @@ fn go_back(app: &AppHandle, caller: &Webview) -> Result<(), String> {
             entry.last_used = Instant::now();
         }
         nav.current = to;
-        let (evicted, _) = enforce_limits_locked(&mut nav, 0);
+        let evicted = enforce_limits_locked(&mut nav, 0);
         (cancelled, evicted)
     };
 
@@ -959,11 +1092,14 @@ fn go_back(app: &AppHandle, caller: &Webview) -> Result<(), String> {
         set_webview_progress(app, &from_label, false, true);
         let _ = window.run_on_main_thread(move || {
             if let Some(wv) = show_wv {
+                resume_page_webview(&wv);
                 let _ = wv.show();
                 let _ = wv.set_focus();
             }
             if let Some(old) = hide_wv {
-                let _ = old.hide();
+                if old.label() != target_label {
+                    suspend_page_webview(&old);
+                }
             }
         });
     }
@@ -1078,6 +1214,7 @@ fn go_home(app: &AppHandle, caller: &Webview) -> Result<(), String> {
             let _ = webview.navigate(home_url);
         }
         set_webview_progress(app, &active_home_label, false, true);
+        resume_page_webview(&webview);
         let _ = webview.show();
         let _ = webview.set_focus();
     }
@@ -1090,8 +1227,8 @@ fn go_home(app: &AppHandle, caller: &Webview) -> Result<(), String> {
     close_labels(app, to_close);
     if let Some(label) = deferred_close {
         let app_for_close = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
             if let Some(webview) = app_for_close.get_webview(&label) {
                 let _ = webview.close();
             }
@@ -1204,10 +1341,8 @@ async fn overlay_action(
         "close" => main_window(&app)?.close().map_err(|e| e.to_string())?,
         "drag" => main_window(&app)?.start_dragging().map_err(|e| e.to_string())?,
         "openSettings" => {
-            // Show/build the settings window from a worker thread, like the
-            // tray menu does, instead of blocking the IPC handler on window
-            // creation. (The window is normally pre-created hidden in
-            // setup, so this just unhides and reloads it.)
+            // Build/show the settings window on demand from a worker thread,
+            // never blocking the IPC handler or the main thread on creation.
             let app2 = app.clone();
             std::thread::spawn(move || {
                 if let Err(e) = show_settings(&app2) {
@@ -1369,18 +1504,16 @@ fn clear_app_data(app: AppHandle) -> Result<(), String> {
         }
         static DEFAULT: std::sync::OnceLock<Settings> = std::sync::OnceLock::new();
         let defaults = DEFAULT.get_or_init(Settings::default).clone();
+        let default_autostart = defaults.autostart;
         if let Some(state) = handle.try_state::<AppState>() {
             *state.settings.lock().unwrap() = defaults;
         }
         let handle2 = handle.clone();
         let _ = handle.run_on_main_thread(move || {
-            let _ = apply_autostart(false);
+            let _ = apply_autostart(default_autostart);
             match build_main_window(&handle2, false) {
                 Ok(window) => {
                     let _ = window.set_focus();
-                    if let Err(e) = build_settings_window(&handle2, false) {
-                        eprintln!("[MiSuiteClient] settings window pre-create failed: {e}");
-                    }
                 }
                 Err(e) => {
                     eprintln!("[MiSuiteClient] rebuild after clear failed: {e}");
@@ -1438,10 +1571,13 @@ fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                         eprintln!("[MiSuiteClient] open settings from updates menu failed: {e}");
                         return;
                     }
-                    std::thread::sleep(Duration::from_millis(150));
+                    // The window may have just been created on demand, so settings.js
+                    // might not have run yet. Retry in-page until the hook exists.
                     if let Some(w) = app.get_webview_window(SETTINGS_LABEL) {
                         let _ = w.eval(
-                            "window.__MISUITE_OPEN_UPDATES__ && window.__MISUITE_OPEN_UPDATES__()",
+                            "(function(){var n=0;var t=setInterval(function(){\
+                             if(window.__MISUITE_OPEN_UPDATES__){clearInterval(t);window.__MISUITE_OPEN_UPDATES__();}\
+                             else if(++n>50){clearInterval(t);}},100);})();",
                         );
                     }
                     let ready = app
@@ -1477,6 +1613,7 @@ fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                                 nav.hidden_since = Some(Instant::now());
                             }
                         }
+                        suspend_background_tabs(app, false);
                     } else {
                         show_main(app);
                     }
@@ -1529,12 +1666,8 @@ pub fn run() {
             });
             build_main_window(app.handle(), start_hidden)?;
             setup_tray(app.handle())?;
-            // Pre-create the settings window hidden so opening it is instant
-            // and does not depend on creating a WebView2 window from an IPC
-            // handler at click time.
-            if let Err(e) = build_settings_window(app.handle(), false) {
-                eprintln!("[MiSuiteClient] settings window pre-create failed: {e}");
-            }
+            // Settings window is intentionally NOT pre-created: it is built on
+            // demand and destroyed on close to save a WebView2 process.
 
             // Relaunched by the updater: bring the window to the front robustly,
             // re-asserting a few times while first paint and WebView2 settle.
@@ -1553,8 +1686,8 @@ pub fn run() {
                 });
             }
 
-            // Periodic eviction of unviewed pages (5 min TTL) and enforcement
-            // of the 5 active redirected pages limit, keeping memory bounded.
+            // Periodic eviction of unviewed pages (2 min TTL), enforcement of the
+            // active redirected pages limit and suspension of hidden WebViews.
             let gc_handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(NAV_SWEEP_INTERVAL);
@@ -1603,6 +1736,23 @@ pub fn run() {
                         nav.hidden_since = Some(Instant::now());
                     }
                 }
+                suspend_background_tabs(app_handle, false);
+            }
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Focused(true),
+            ..
+        } if label == MAIN_LABEL => {
+            // Covers restore from minimize / taskbar click without going through
+            // show_main(): resume any WebViews that were suspended in background.
+            let visible = main_window(app_handle)
+                .map(|w| {
+                    w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)
+                })
+                .unwrap_or(false);
+            if visible {
+                resume_current_page(app_handle);
             }
         }
         RunEvent::WindowEvent {

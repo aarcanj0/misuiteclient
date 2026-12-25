@@ -4,7 +4,7 @@
   const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args || {});
   const $ = (sel) => document.querySelector(sel);
 
-  const state = { autostart: false, close_to_tray: true };
+  const state = { autostart: true, close_to_tray: true };
   let saveTimer = null;
 
   const statusEl = $("#status");
