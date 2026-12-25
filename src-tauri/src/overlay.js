@@ -1,12 +1,4 @@
 // Mi Suite overlay — injected into https://us.i.mi.com/ on every navigation.
-// Runs before page scripts (initialization script):
-// - Alive Design top control bar (MiSans, frosted glass, spring physics).
-// - Alive Design elastic orange loading bar + reveal veil.
-// - Alive Design theme for buttons, progress bars and spinners on Mi Cloud pages
-//   (visual-only CSS: never alters layout geometry or native fetch/XHR APIs).
-// - Update-ready badge on the settings gear + HyperOS-style update banner.
-// - Auto-login on the Mi Cloud landing page and SPA link routing (unchanged).
-// The client is dark-only; there is no theme switching.
 
 (() => {
   "use strict";

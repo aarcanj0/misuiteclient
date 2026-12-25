@@ -1,15 +1,4 @@
 // Automatic update checks against GitHub Releases (aarcanj0/misuiteclient).
-//
-// Behaviour (by design):
-// - Checking every 2 hours is MANDATORY and always enabled (plus one check shortly
-//   after startup and a manual "Verificar atualizações" button in Settings).
-// - Downloads happen in the background and are cached in app_local_data_dir()/updates.
-//   Integrity is verified with SHA-256 (from the GitHub asset `digest` field) before
-//   anything is marked ready.
-// - Installing ONLY happens after explicit user confirmation from the local Settings
-//   window (`install_update` command, restricted to `settings` in capabilities).
-// - Installation elevates only the installer process (one Windows UAC prompt) while a
-//   non-elevated PowerShell helper waits, closes/relaunches Mi Suite as the normal user.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};

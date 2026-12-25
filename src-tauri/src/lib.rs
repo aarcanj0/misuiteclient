@@ -1,27 +1,5 @@
 // Mi Suite — lightweight desktop client for https://us.i.mi.com/
-//
-// Architecture:
-// - Single frameless Tauri window ("main") hosting child WebView2 webviews,
-//   one per visited page (a lightweight "tab" stack). The current page is
-//   visible; previous pages stay alive but hidden, so Back switches webviews
-//   instantly without reloading. Home lives in the first webview and is
-//   never evicted.
-// - A JS overlay (overlay.js) is injected into every page at document
-//   creation: back/home on the left, settings/minimize/close on the right,
-//   visually blended into the page header, plus an elastic orange loading
-//   bar along the top edge while pages load. Link clicks are intercepted so
-//   each navigated page opens in a new webview.
-// - To keep memory bounded, idle/unviewed pages are evicted after 5 min
-//   (including non-home active pages when the window stays hidden/minimized)
-//   and at most 5 redirected pages are kept alive besides Home.
-//   Home (us.i.mi.com) stays active constantly and is never evicted.
-//   When navigating to a new page (or reloading an evicted page), the target
-//   loads offscreen while the current page stays visible with the elastic
-//   orange loading bar, swapping smoothly only once loading finishes.
-// - Closing the main window hides it to the tray (pages stay loaded, no
-//   reload) unless that behaviour is disabled in settings or the user chose
-//   "Sair".
-// - A separate local window hosts the settings page (ui/settings.html).
+
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
