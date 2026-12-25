@@ -365,7 +365,7 @@ fn fetch_latest_release(client: &reqwest::blocking::Client) -> Result<Option<(Ve
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .send()
-        .map_err(|e| format!("sem conexão com o GitHub ({e})"))?;
+        .map_err(|_| "Não foi possível encontrar conexão".to_string())?;
     let status = resp.status();
     if !status.is_success() {
         return Err(format!("GitHub retornou HTTP {status}"));

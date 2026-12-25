@@ -241,7 +241,7 @@ fn create_page_webview(
     let app_for_new_window = app.clone();
     let app_for_download = app.clone();
     let app_for_load = app.clone();
-    let mut builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(url))
+    let mut builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(url.clone()))
         .background_color(tauri::window::Color(DARK_BG.0, DARK_BG.1, DARK_BG.2, 255))
         .initialization_script(init_script)
         .additional_browser_args(BROWSER_ARGS)
@@ -259,6 +259,26 @@ fn create_page_webview(
         })
         .on_page_load(move |webview, payload| {
             if payload.event() != PageLoadEvent::Finished {
+                return;
+            }
+            if payload.url().host_str() == Some("tauri.localhost") {
+                // Custom connection-error page: never overwrite pending.url with
+                // the local error URL, and swap pending in immediately once shown.
+                if payload.url().path() == "/error.html" {
+                    let wv_label = webview.label().to_string();
+                    let is_pending = app_for_load
+                        .try_state::<AppState>()
+                        .and_then(|s| {
+                            s.nav.lock().ok().map(|n| {
+                                n.pending.as_ref().map(|p| p.label.as_str())
+                                    == Some(wv_label.as_str())
+                            })
+                        })
+                        .unwrap_or(false);
+                    if is_pending {
+                        commit_pending(&app_for_load, &wv_label);
+                    }
+                }
                 return;
             }
             let scheme = payload.url().scheme();
@@ -354,7 +374,141 @@ fn create_page_webview(
             .add_child(builder, LogicalPosition::new(0.0, 0.0), size)
             .map_err(|e| e.to_string())?
     };
+    attach_connection_error_handler(&webview, &url);
     Ok((label, webview))
+}
+
+/// Disables WebView2/Chromium's built-in error page so `chrome-error://` never
+/// renders, keeps the controller background dark, and swaps failed main-frame
+/// navigations straight into our custom `error.html` in the same tick.
+fn attach_connection_error_handler(webview: &Webview, initial_url: &Url) {
+    #[cfg(target_os = "windows")]
+    {
+        let last_nav: std::sync::Arc<std::sync::Mutex<(u64, String)>> =
+            std::sync::Arc::new(std::sync::Mutex::new((0, initial_url.to_string())));
+
+        let _ = webview.with_webview(move |pw| {
+            let controller = pw.controller();
+            if let Ok(ctrl2) = controller.cast::<ICoreWebView2Controller2>() {
+                let _ = unsafe {
+                    ctrl2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                        A: 255,
+                        R: DARK_BG.0,
+                        G: DARK_BG.1,
+                        B: DARK_BG.2,
+                    })
+                };
+            }
+            let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+                return;
+            };
+            // Prevent Chromium from ever showing its default error page.
+            if let Ok(settings) = unsafe { core.Settings() } {
+                let _ = unsafe { settings.SetIsBuiltInErrorPageEnabled(false) };
+            }
+
+            // Track the latest main-frame navigation (id + URI) so redirect chains
+            // and late completions of superseded navigations are never confused.
+            let nav_start = std::sync::Arc::clone(&last_nav);
+            let start_handler = webview2_com::NavigationStartingEventHandler::create(Box::new(
+                move |_sender, args| {
+                    if let Some(args) = args {
+                        let mut id: u64 = 0;
+                        if unsafe { args.NavigationId(&mut id) }.is_ok() {
+                            let mut pwstr = windows_core::PWSTR::null();
+                            if unsafe { args.Uri(&mut pwstr) }.is_ok() {
+                                let uri = webview2_com::take_pwstr(pwstr);
+                                if let Ok(mut guard) = nav_start.lock() {
+                                    *guard = (id, uri);
+                                }
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            ));
+            let _ = unsafe { core.add_NavigationStarting(&start_handler, std::ptr::null_mut()) };
+
+            let nav_end = std::sync::Arc::clone(&last_nav);
+            let core_nav = core.clone();
+            let done_handler = webview2_com::NavigationCompletedEventHandler::create(Box::new(
+                move |_sender, args| {
+                    let Some(args) = args else {
+                        return Ok(());
+                    };
+                    let mut is_success = windows_core::BOOL::default();
+                    if unsafe { args.IsSuccess(&mut is_success) }.is_err() || is_success.as_bool() {
+                        return Ok(());
+                    }
+                    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+                    if unsafe { args.WebErrorStatus(&mut status) }.is_err() {
+                        return Ok(());
+                    }
+                    // Cancelled navigations happen normally on redirects, OAuth
+                    // login hops and user-initiated link clicks — never show an
+                    // error page for them.
+                    if status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+                        return Ok(());
+                    }
+                    let mut nav_id: u64 = 0;
+                    if unsafe { args.NavigationId(&mut nav_id) }.is_err() {
+                        return Ok(());
+                    }
+                    let target_url = {
+                        let Ok(guard) = nav_end.lock() else {
+                            return Ok(());
+                        };
+                        if guard.0 != nav_id {
+                            return Ok(());
+                        }
+                        guard.1.clone()
+                    };
+                    let Ok(parsed) = Url::parse(&target_url) else {
+                        return Ok(());
+                    };
+                    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+                        return Ok(());
+                    }
+                    if parsed.host_str() == Some("tauri.localhost") {
+                        return Ok(());
+                    }
+
+                    let kind = if status == COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED {
+                        "offline"
+                    } else {
+                        "error"
+                    };
+                    let code_str = status.0.to_string();
+                    let Ok(err_url) = Url::parse_with_params(
+                        "http://tauri.localhost/error.html",
+                        &[
+                            ("kind", kind),
+                            ("code", code_str.as_str()),
+                            ("url", target_url.as_str()),
+                        ],
+                    ) else {
+                        return Ok(());
+                    };
+
+                    // Navigate immediately inside the completion callback (no
+                    // built-in error page was loaded, so there is nothing to see
+                    // before error.html paints).
+                    let wide: Vec<u16> = err_url
+                        .as_str()
+                        .encode_utf16()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    let _ = unsafe {
+                        core_nav.Navigate(windows_core::PCWSTR::from_raw(wide.as_ptr()))
+                    };
+                    Ok(())
+                },
+            ));
+            let _ = unsafe { core.add_NavigationCompleted(&done_handler, std::ptr::null_mut()) };
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (webview, initial_url);
 }
 
 fn build_main_window(app: &AppHandle, hidden: bool) -> Result<Window, String> {
@@ -586,8 +740,10 @@ fn suspend_page_webview(wv: &Webview) {
 
 #[cfg(target_os = "windows")]
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    ICoreWebView2Controller2, ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_COLOR,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
 };
 #[cfg(target_os = "windows")]
 use windows_core::Interface;

@@ -1941,7 +1941,7 @@ dependencies = [
 
 [[package]]
 name = "mi-suite-client"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "reqwest 0.12.28",
  "semver",

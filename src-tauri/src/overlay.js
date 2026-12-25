@@ -6,6 +6,9 @@
   if (window.__MISUITE_OVERLAY__) return;
   window.__MISUITE_OVERLAY__ = true;
 
+  // Local custom error page: keep only the top control bar / window controls.
+  const IS_ERROR_PAGE = location.hostname === "tauri.localhost" && location.pathname === "/error.html";
+
   const HOME_URL = "https://us.i.mi.com/";
   const OVERLAY_ID = "misuite-overlay";
   const STYLE_ID = "misuite-overlay-style";
@@ -297,6 +300,7 @@
   // everlasting interval scanning the DOM while the user is idle.
   const routeRefreshTimers = [];
   function scheduleRouteRefresh() {
+    if (IS_ERROR_PAGE) return;
     for (const t of routeRefreshTimers) clearTimeout(t);
     routeRefreshTimers.length = 0;
     scheduleTagAlive();
@@ -311,7 +315,7 @@
   }
 
   function tagAliveButtons() {
-    if (document.hidden || !document.body) return;
+    if (IS_ERROR_PAGE || document.hidden || !document.body) return;
     const candidates = document.querySelectorAll(
       'button, [role="button"], .ko-button, input[type="button"], input[type="submit"], a'
     );
@@ -864,7 +868,7 @@
 
   /* ---------- Offline banner ---------- */
   function showOffline() {
-    if (document.getElementById("misuite-offline") || !document.body) return;
+    if (IS_ERROR_PAGE || document.getElementById("misuite-offline") || !document.body) return;
     ensureStyle();
     const bar = document.createElement("div");
     bar.id = "misuite-offline";
@@ -878,6 +882,7 @@
     if (bar) bar.remove();
   }
   async function checkOnline() {
+    if (IS_ERROR_PAGE) return;
     if (!navigator.onLine) { showOffline(); return; }
     try {
       await fetch(HOME_URL, { method: "HEAD", mode: "no-cors", cache: "no-store" });

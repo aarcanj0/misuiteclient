@@ -1,0 +1,238 @@
+/* Mi Suite — Custom connection / navigation error page (Alive Design dark) */
+
+@font-face {
+  font-family: "MiSans";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/MiSans-Regular-latin.woff2") format("woff2");
+  unicode-range: U+0020-007E, U+00A0-0108;
+}
+@font-face {
+  font-family: "MiSans";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/MiSans-Regular-punct.woff2") format("woff2");
+  unicode-range: U+2000-206F, U+20A0-20CF;
+}
+@font-face {
+  font-family: "MiSans";
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/MiSans-Medium-latin.woff2") format("woff2");
+  unicode-range: U+0020-007E, U+00A0-0108;
+}
+@font-face {
+  font-family: "MiSans";
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/MiSans-Medium-punct.woff2") format("woff2");
+  unicode-range: U+2000-206F, U+20A0-20CF;
+}
+@font-face {
+  font-family: "MiSans";
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/MiSans-Semibold-latin.woff2") format("woff2");
+  unicode-range: U+0020-007E, U+00A0-0108;
+}
+@font-face {
+  font-family: "MiSans";
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/MiSans-Semibold-punct.woff2") format("woff2");
+  unicode-range: U+2000-206F, U+20A0-20CF;
+}
+
+:root {
+  --bg: #101013;
+  --fg: #f4f4f6;
+  --muted: #9c9fa9;
+  --accent: #ff6900;
+  --accent-hi: #ff8533;
+  --spring-bubble: linear(0, 0.122, 0.371, 0.628, 0.833, 0.968, 1.04, 1.066, 1.065, 1.05, 1.032, 1.016, 1.005, 0.999, 0.996, 0.995, 0.996, 0.997, 0.999, 0.999, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.5 "MiSans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.ambient {
+  position: fixed;
+  inset: -120px;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 55% 38% at 14% 8%, rgba(255, 105, 0, 0.14), transparent 70%),
+    radial-gradient(ellipse 50% 40% at 88% 30%, rgba(64, 108, 255, 0.11), transparent 70%),
+    radial-gradient(ellipse 60% 42% at 35% 96%, rgba(255, 105, 0, 0.07), transparent 70%);
+}
+
+.error-main {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 80px 24px 36px;
+}
+
+.error-card {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 34px 32px 28px;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.032);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: 0 24px 64px -24px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  animation: errCardIn 0.55s var(--spring-bubble) both;
+}
+
+@keyframes errCardIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.icon-wrap {
+  width: 144px;
+  height: 144px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+.card-offline .icon-wrap {
+  background: radial-gradient(circle, rgba(56, 142, 255, 0.15) 0%, rgba(56, 142, 255, 0) 70%);
+}
+.card-error .icon-wrap {
+  background: radial-gradient(circle, rgba(255, 179, 0, 0.15) 0%, rgba(255, 179, 0, 0) 70%);
+}
+
+.error-icon {
+  width: 112px;
+  height: 112px;
+  object-fit: contain;
+  animation: errIconIn 0.65s 0.06s var(--spring-bubble) both;
+}
+@keyframes errIconIn {
+  from { opacity: 0; transform: scale(0.75); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+h1 {
+  margin: 0 0 10px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.error-desc {
+  margin: 0 0 16px;
+  max-width: 380px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.error-code {
+  margin: 0 0 24px;
+  max-width: 100%;
+  padding: 6px 13px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  color: rgba(196, 199, 209, 0.82);
+  font: 12px/1.4 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.err-btn {
+  appearance: none;
+  font-family: inherit;
+  border-radius: 14px;
+  padding: 11px 20px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  transition: transform 0.45s var(--spring-bubble), background-color 0.2s ease, border-color 0.2s ease, filter 0.2s ease;
+}
+.err-btn svg { width: 17px; height: 17px; flex: none; }
+.err-btn:active:not(:disabled) {
+  transform: scale(0.96);
+  transition-duration: 0.08s;
+}
+.err-btn:disabled { opacity: 0.65; cursor: default; }
+.err-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.err-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 8px 24px -8px rgba(255, 105, 0, 0.5);
+}
+.err-primary:hover:not(:disabled) {
+  background: var(--accent-hi);
+  border-color: var(--accent-hi);
+  transform: scale(1.03);
+}
+
+.err-secondary {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: var(--fg);
+}
+.err-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.16);
+  transform: scale(1.03);
+}
+
+.error-status {
+  margin: 14px 0 0;
+  min-height: 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.error-status:empty { display: none; }
