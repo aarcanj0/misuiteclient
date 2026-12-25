@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Configurações — Mi Suite</title>
+  <link rel="stylesheet" href="settings.css" />
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <header class="titlebar" data-drag="1">
+    <div class="title">
+      <img class="logo" src="logo.png" alt="" />
+      <span>Configurações</span>
+    </div>
+    <div class="caption">
+      <button id="btn-min" title="Minimizar" aria-label="Minimizar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg>
+      </button>
+      <button id="btn-close" class="close" title="Fechar" aria-label="Fechar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <h2>Comportamento</h2>
+      <div class="card">
+        <label class="row">
+          <span>
+            <strong>Iniciar com o Windows</strong>
+          </span>
+          <input type="checkbox" id="opt-autostart" class="switch" />
+        </label>
+        <label class="row">
+          <span>
+            <strong>Manter em execução ao fechar</strong>
+          </span>
+          <input type="checkbox" id="opt-close-tray" class="switch" />
+        </label>
+      </div>
+    </section>
+
+    <section id="sec-updates">
+      <h2>Atualizações</h2>
+      <div class="card update-card" id="update-card">
+        <div class="update-meta">
+          <div class="ver-line">
+            <strong>Versão instalada</strong>
+            <span id="current-ver" class="ver-badge">v…</span>
+          </div>
+        </div>
+
+        <div class="update-actions">
+          <button id="btn-check-update" class="btn btn-tonal" type="button">
+            <svg class="refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            <span id="btn-check-label">Verificar atualizações</span>
+          </button>
+          <button id="btn-install-update" class="btn btn-primary hidden" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            <span id="btn-install-label">Atualizar agora</span>
+          </button>
+        </div>
+
+        <!-- Alive Design download bar: only visible while checking/downloading or ready (until window closes) -->
+        <div class="download-block" id="download-block">
+          <div id="download-progress-wrap" class="hidden">
+            <div class="download-head">
+              <span id="update-bar-label">Buscando Atualizações</span>
+              <span id="update-bar-pct" class="download-pct"></span>
+            </div>
+            <div class="progress-track" id="update-progress-track">
+              <div class="progress-fill" id="update-progress-fill"></div>
+            </div>
+          </div>
+          <p id="update-msg" class="update-msg" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Dados</h2>
+      <div class="card">
+        <div class="row">
+          <span>
+            <strong>Limpar dados de navegação</strong>
+            <small>Cache, cookies e dados do site — encerra o login. As configurações do app são mantidas.</small>
+          </span>
+          <button id="btn-clear-nav" class="btn btn-danger-outline" type="button">Limpar</button>
+        </div>
+        <div class="row">
+          <span>
+            <strong>Limpar dados do app</strong>
+            <small>Redefine tudo: perfil do navegador, login e configurações. O app reabre limpo.</small>
+          </span>
+          <button id="btn-clear-app" class="btn btn-danger" type="button">Redefinir</button>
+        </div>
+      </div>
+    </section>
+
+    <p id="status" class="status" role="status"></p>
+  </main>
+
+  <footer class="footer"><span id="footer-ver">v…</span> | by aarcanj0</footer>
+
+  <!-- Modal de confirmação -->
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3 id="modal-title">Confirmar</h3>
+      <p id="modal-text"></p>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn btn-neutral" type="button">Cancelar</button>
+        <button id="modal-ok" class="btn btn-danger" type="button">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>

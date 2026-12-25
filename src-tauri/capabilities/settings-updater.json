@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings-updater",
+  "description": "Permissões de atualização apenas para a janela local de Configurações (nunca para sites remotos).",
+  "windows": ["settings"],
+  "permissions": [
+    "allow-get-update-status",
+    "allow-check-updates-now",
+    "allow-install-update"
+  ]
+}

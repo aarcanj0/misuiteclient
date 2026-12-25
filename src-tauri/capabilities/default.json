@@ -1,0 +1,33 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissões da janela principal (site remoto us.i.mi.com) e da janela local de configurações.",
+  "windows": ["main", "settings"],
+  "remote": {
+    "urls": [
+      "https://us.i.mi.com/*",
+      "https://*.mi.com/*",
+      "https://*.xiaomi.com/*",
+      "https://*.miui.com/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:window:allow-is-maximized",
+    "allow-get-settings",
+    "allow-save-settings",
+    "allow-overlay-action",
+    "allow-window-action",
+    "allow-clear-browsing-data",
+    "allow-clear-app-data"
+  ]
+}

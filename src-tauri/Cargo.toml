@@ -1,0 +1,30 @@
+[package]
+name = "mi-suite-client"
+version = "1.3.2"
+description = "Cliente desktop leve para o Mi Cloud (us.i.mi.com)"
+authors = ["aarcanj0"]
+edition = "2021"
+
+[lib]
+name = "mi_suite_client_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png", "custom-protocol", "unstable"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+winreg = "0.52"
+url = "2"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+semver = "1"
+sha2 = "0.10"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"
